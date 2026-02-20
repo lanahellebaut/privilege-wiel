@@ -1,0 +1,472 @@
+<!doctype html>
+<html lang="nl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Privilege-wiel (interactief)</title>
+  <style>
+    :root { --fg:#111; --muted:#666; --accent:#f59e0b; --label:#0b6b5f; }
+    body { margin:0; font-family: system-ui,-apple-system,Segoe UI,Roboto,sans-serif; color:var(--fg); background:#fff; }
+    header { padding: 16px 18px; border-bottom: 1px solid #e5e5e5; }
+    header h1 { margin:0; font-size:18px; font-weight:650; }
+    header p { margin:6px 0 0; color:var(--muted); font-size:13px; line-height:1.4; }
+
+    .wrap { display:grid; grid-template-columns: 420px 1fr; gap:14px; padding:14px; }
+    @media (max-width: 980px){ .wrap { grid-template-columns: 1fr; } }
+
+    .panel { border:1px solid #e5e5e5; border-radius:12px; padding:12px; box-shadow: 0 1px 0 rgba(0,0,0,.03); }
+    .panel h2 { margin:0 0 8px; font-size:14px; }
+    .controls { display:grid; gap:10px; }
+
+    .axis { border:1px solid #eee; border-radius:10px; padding:10px; }
+    .axis .labels { display:flex; justify-content:space-between; gap:10px; font-size:12px; color:var(--muted); }
+    .axis .labels span { max-width: 48%; }
+    .axis .labels span:last-child { text-align:right; }
+    .axis input[type="range"] { width:100%; margin-top:8px; }
+    .axis .valrow { display:flex; justify-content:space-between; font-size:12px; color:var(--muted); margin-top:4px; }
+
+    .btnrow { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
+    button { border:1px solid #ddd; background:#fafafa; padding:8px 10px; border-radius:10px; cursor:pointer; font-size:13px; }
+    button:hover { background:#f5f5f5; }
+    .primary { border-color:#f1c36a; background:#fff7e6; }
+    .primary:hover { background:#ffefd0; }
+
+    .canvaswrap { border:1px solid #e5e5e5; border-radius:12px; padding:12px; box-shadow: 0 1px 0 rgba(0,0,0,.03); display:flex; flex-direction:column; gap:10px; }
+    .canvasbar { display:flex; justify-content:space-between; align-items:center; gap:10px; font-size:13px; color:var(--muted); flex-wrap: wrap; }
+    .pill { display:inline-block; padding:2px 8px; border-radius:999px; border:1px solid #e5e5e5; margin:0 6px 6px 0; font-size:12px; color:#333; background:#fff; }
+    .pill strong { font-weight:650; }
+
+    canvas { width: 100%; height: 660px; display:block; }
+    @media (max-width: 980px){ canvas { height: 600px; } }
+
+    .summary { border-top:1px solid #eee; padding-top:10px; font-size:13px; color:var(--muted); line-height:1.45; }
+  </style>
+</head>
+<body>
+<header>
+  <h1>Privilege-wiel (interactief)</h1>
+  <p>Beweeg de sliders (links) om jezelf op de assen te positioneren. Gebruik dit als gespreksstarter, niet als “score”.</p>
+</header>
+
+<div class="wrap">
+  <section class="panel">
+    <h2>Assen (onder ↔ boven)</h2>
+    <div id="controls" class="controls"></div>
+
+    <div class="btnrow">
+      <button class="primary" id="btnReset">Reset (alles midden)</button>
+      <button id="btnRandom">Random (demo)</button>
+      <button id="btnCopyLink">Kopieer link met waarden</button>
+      <button id="btnDownload">Download PNG</button>
+    </div>
+
+    <div class="summary" id="summary"></div>
+  </section>
+
+  <section>
+    <div class="canvaswrap">
+      <div class="canvasbar">
+        <div>
+          <span class="pill"><strong>Boven</strong> = privilege</span>
+          <span class="pill"><strong>Onder</strong> = geen privilege</span>
+          <span class="pill"><strong>Midden</strong> = gemengd / context-afhankelijk</span>
+        </div>
+        <div><span class="pill">schaal: −5 (onder) … +5 (boven)</span></div>
+      </div>
+      <canvas id="wheel" width="1200" height="800" aria-label="Privilege-wiel"></canvas>
+    </div>
+  </section>
+</div>
+
+<script>
+const AXES = [
+  { top: "zonder handicap",                 bottom: "handicap" },
+  { top: "man",                             bottom: "vrouw" },
+  { top: "geboren in het westen",           bottom: "niet in het westen geboren" },
+  { top: "heteroseksueel",                  bottom: "LGBTQ+" },
+  { top: "hoge sociaal-economische status", bottom: "lage sociaal-economische status" },
+  { top: "goede gezondheid",                bottom: "ongezond" },
+  { top: "hooggeschoold",                   bottom: "kortgeschoold" },
+  { top: "jong",                            bottom: "oud" },
+  { top: "Belgische nationaliteit",         bottom: "niet-Belgische nationaliteit" },
+  { top: "Nederlandstalig",                 bottom: "Nederlands tweede taal" },
+  { top: "lichte huidskleur",               bottom: "donkere huidskleur" },
+  { top: "atheïst",                         bottom: "gelovig" },
+  { top: "groot netwerk",                   bottom: "klein netwerk" },
+];
+
+const MIN = -5, MAX = 5, STEP = 1;
+let values = new Array(AXES.length).fill(0);
+
+const canvas = document.getElementById("wheel");
+const ctx = canvas.getContext("2d");
+const controlsEl = document.getElementById("controls");
+const summaryEl = document.getElementById("summary");
+
+function clamp(v,a,b){ return Math.max(a, Math.min(b, v)); }
+function degToRad(d){ return d * Math.PI / 180; }
+
+function splitTwoLines(ctx, text, maxWidth){
+  const t = (text || "").trim();
+  if (!t) return [""];
+  if (ctx.measureText(t).width <= maxWidth) return [t];
+  const words = t.split(/\s+/);
+  if (words.length === 1) return [t];
+
+  let best = {score: Infinity, a: "", b: ""};
+  for (let i=1; i<words.length; i++){
+    const a = words.slice(0,i).join(" ");
+    const b = words.slice(i).join(" ");
+    const wa = ctx.measureText(a).width;
+    const wb = ctx.measureText(b).width;
+    const over = Math.max(0, wa-maxWidth) + Math.max(0, wb-maxWidth);
+    const balance = Math.abs(wa - wb) * 0.15;
+    const score = over*10 + balance;
+    if (score < best.score) best = {score, a, b};
+  }
+  return [best.a, best.b].filter(Boolean);
+}
+
+function parseFromURL(){
+  const m = location.hash.match(/v=([^&]+)/);
+  if (!m) return;
+  try {
+    const arr = decodeURIComponent(m[1]).split(",").map(n => clamp(parseInt(n,10), MIN, MAX));
+    if (arr.length === AXES.length) values = arr;
+  } catch {}
+}
+function updateURL(){
+  history.replaceState(null, "", "#v=" + encodeURIComponent(values.join(",")));
+}
+
+function buildControls(){
+  controlsEl.innerHTML = "";
+  AXES.forEach((axis, i) => {
+    const box = document.createElement("div");
+    box.className = "axis";
+
+    const labels = document.createElement("div");
+    labels.className = "labels";
+    labels.innerHTML = `<span>${axis.bottom}</span><span>${axis.top}</span>`;
+
+    const input = document.createElement("input");
+    input.type = "range";
+    input.min = MIN; input.max = MAX; input.step = STEP;
+    input.value = values[i];
+
+    const valrow = document.createElement("div");
+    valrow.className = "valrow";
+    const leftVal = document.createElement("span");
+    const midVal = document.createElement("span");
+    const rightVal = document.createElement("span");
+
+    function renderVal(){
+      const v = parseInt(input.value, 10);
+      let pos = "midden";
+      if (v <= -2) pos = "meer onder";
+      else if (v >= 2) pos = "meer boven";
+      leftVal.textContent = `${MIN}`;
+      midVal.textContent = `jij: ${v} (${pos})`;
+      rightVal.textContent = `${MAX}`;
+    }
+    renderVal();
+
+    input.addEventListener("input", () => {
+      values[i] = parseInt(input.value, 10);
+      renderVal();
+      draw();
+      renderSummary();
+      updateURL();
+    });
+
+    valrow.append(leftVal, midVal, rightVal);
+    box.append(labels, input, valrow);
+    controlsEl.appendChild(box);
+  });
+}
+
+function renderSummary(){
+  const scored = values.map((v,i)=>({v,i,abs:Math.abs(v)})).sort((a,b)=>b.abs-a.abs);
+  const top = scored.filter(x=>x.abs>=3).slice(0,6);
+  if (top.length === 0){
+    summaryEl.innerHTML = `Tip: uitschieters (bv. ±3 of meer) zijn vaak goede gespreksstarters.`;
+    return;
+  }
+  summaryEl.innerHTML =
+    `Meest uitgesproken posities (voor gesprek):<br/>` +
+    top.map(({v,i}) => {
+      const a = AXES[i];
+      const side = v < 0 ? a.bottom : a.top;
+      return `<span class="pill"><strong>${v}</strong> · ${side}</span>`;
+    }).join("");
+}
+
+function resizeCanvasToDisplaySize(){
+  const dpr = window.devicePixelRatio || 1;
+  const rect = canvas.getBoundingClientRect();
+  const w = Math.round(rect.width * dpr);
+  const h = Math.round(rect.height * dpr);
+  if (canvas.width !== w || canvas.height !== h){
+    canvas.width = w; canvas.height = h;
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+
+/**
+ * Tekent label langs de as, maar met:
+ * - loodrechte offset (zodat de as niet door de tekst loopt)
+ * - witte halo onder tekst (zodat het nooit "doorgestreept" oogt)
+ */
+function drawAxisLabelTop(text, x, y, ang, opts){
+  // TOP: begin (inner edge) op vaste afstand, tekst loopt naar buiten
+  const { fontSize, lineH, maxWidth, perpOffset, padAlongAxis } = opts;
+
+  ctx.save();
+  ctx.translate(x, y);
+
+  let rot = ang;
+  const flipped = (Math.cos(ang) < 0);
+  if (flipped) rot += Math.PI;
+  ctx.rotate(rot);
+
+  // altijd net boven de as (loodrecht), zodat lijn niet door letters loopt
+  ctx.translate(0, -perpOffset);
+
+  ctx.font = `${fontSize}px system-ui, -apple-system, Segoe UI, Roboto, sans-serif`;
+  ctx.textBaseline = "middle";
+
+  // inner edge anker: links-aligned (of right bij flip)
+  ctx.textAlign = flipped ? "right" : "left";
+
+  const lines = splitTwoLines(ctx, text, maxWidth);
+  const totalH = (lines.length - 1) * lineH;
+
+  ctx.lineJoin = "round";
+  ctx.miterLimit = 2;
+
+  for (let i=0; i<lines.length; i++){
+    const yy = (i * lineH) - totalH/2;
+    const xx = flipped ? -padAlongAxis : padAlongAxis;
+
+    ctx.strokeStyle = "rgba(255,255,255,0.95)";
+    ctx.lineWidth = 6;
+    ctx.strokeText(lines[i], xx, yy);
+
+    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--label").trim()
+      || "rgba(11,107,95,0.95)";
+    ctx.fillText(lines[i], xx, yy);
+  }
+
+  ctx.restore();
+}
+
+function drawAxisLabelBottom(text, x, y, ang, opts){
+  // BOTTOM: einde (outer edge) op vaste afstand, tekst loopt naar binnen
+  const { fontSize, lineH, maxWidth, perpOffset, padAlongAxis } = opts;
+
+  ctx.save();
+  ctx.translate(x, y);
+
+  let rot = ang;
+  const flipped = (Math.cos(ang) < 0);
+  if (flipped) rot += Math.PI;
+  ctx.rotate(rot);
+
+  // ook net boven de as (in de lokale coords)
+  // Let op: omdat het label aan de andere kant van het wiel staat (xBot,yBot),
+  // voelt dit visueel alsof het "onder" de as staat, maar zonder dat de lijn door letters loopt.
+  ctx.translate(0, -perpOffset);
+
+  ctx.font = `${fontSize}px system-ui, -apple-system, Segoe UI, Roboto, sans-serif`;
+  ctx.textBaseline = "middle";
+
+  // outer edge anker: rechts-aligned (of left bij flip)
+  // => tekst "eindigt" op padAlongAxis en loopt naar binnen toe.
+  ctx.textAlign = flipped ? "left" : "right";
+
+  const lines = splitTwoLines(ctx, text, maxWidth);
+  const totalH = (lines.length - 1) * lineH;
+
+  ctx.lineJoin = "round";
+  ctx.miterLimit = 2;
+
+  for (let i=0; i<lines.length; i++){
+    const yy = (i * lineH) - totalH/2;
+    const xx = flipped ? -padAlongAxis : padAlongAxis;
+
+    ctx.strokeStyle = "rgba(255,255,255,0.95)";
+    ctx.lineWidth = 6;
+    ctx.strokeText(lines[i], xx, yy);
+
+    ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--label").trim()
+      || "rgba(11,107,95,0.95)";
+    ctx.fillText(lines[i], xx, yy);
+  }
+
+  ctx.restore();
+}
+function draw(){
+  resizeCanvasToDisplaySize();
+
+  const rect = canvas.getBoundingClientRect();
+  const W = rect.width;
+  const H = rect.height;
+
+  ctx.clearRect(0,0,W,H);
+
+  const cx = W/2;
+  const cy = H/2 + 10;
+  const R  = Math.min(W, H) * 0.34;
+
+  // ringen
+  ctx.save();
+  ctx.strokeStyle = "rgba(0,0,0,0.08)";
+  ctx.lineWidth = 1;
+  for (let r=R*0.25; r<=R; r+=R*0.25){
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI*2); ctx.stroke();
+  }
+  ctx.restore();
+
+  // horizontale scheidslijn
+  ctx.save();
+  ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#f59e0b";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(cx - R*1.35, cy);
+  ctx.lineTo(cx + R*1.35, cy);
+  ctx.stroke();
+  ctx.restore();
+
+  // assen
+  const n = AXES.length;
+  const topStart = -165;
+  const topEnd   = -15;
+  const step = (topEnd - topStart) / (n - 1);
+
+  ctx.save();
+  ctx.strokeStyle = "rgba(0,0,0,0.85)";
+  ctx.lineWidth = 2;
+
+  const axesGeom = [];
+  for (let i=0; i<n; i++){
+    const topDeg = topStart + i*step;
+    const ang = degToRad(topDeg);
+    const ux = Math.cos(ang), uy = Math.sin(ang);
+
+    const xTop = cx + ux*R, yTop = cy + uy*R;
+    const xBot = cx - ux*R, yBot = cy - uy*R;
+
+    ctx.beginPath();
+    ctx.moveTo(xBot, yBot);
+    ctx.lineTo(xTop, yTop);
+    ctx.stroke();
+
+    axesGeom.push({ux, uy, ang, xTop, yTop, xBot, yBot});
+  }
+  ctx.restore();
+
+// Labels in 2 batches:
+// - TOP labels: beginpunt op vaste radius (inner edge) => dichter bij wiel
+// - BOTTOM labels: eindpunt op vaste radius (outer edge) => houden zoals nu
+const small = W < 700;
+const fontSize = small ? 11 : 12;
+const lineH = small ? 12 : 13;
+const maxWidth = small ? 165 : 210;
+
+// TOP dichter bij het wiel:
+const basePadTop = small ? -16 : -14;      // <-- lager = dichter bij wiel
+const staggerTop = small ? 4 : 6;      // klein stagger, anders botsen ze sneller
+const perpTop    = small ? 10 : 11;      // iets dichter op de as
+
+// BOTTOM houden zoals je het goed vindt:
+const basePadBot = small ? 10 : 12;
+const staggerBot = small ? 8 : 10;
+const perpBot    = small ? 9 : 10;
+
+for (let i=0; i<n; i++){
+  const g = axesGeom[i];
+  const a = AXES[i];
+
+  const padTop = basePadTop + ((i % 2) ? staggerTop : 0);
+  const padBot = basePadBot + ((i % 2) ? staggerBot : 0);
+
+  // TOP (privilege): dichter bij het wiel
+  drawAxisLabelTop(
+    a.top,
+    g.xTop, g.yTop,
+    g.ang,
+    { fontSize, lineH, maxWidth, perpOffset: perpTop, padAlongAxis: padTop }
+  );
+
+  // BOTTOM (geen privilege): behouden
+  drawAxisLabelBottom(
+    a.bottom,
+    g.xBot, g.yBot,
+    g.ang,
+    { fontSize, lineH, maxWidth, perpOffset: perpBot, padAlongAxis: padBot }
+  );
+}
+
+  // punten
+  ctx.save();
+  ctx.fillStyle = "rgba(0,0,0,0.92)";
+  ctx.strokeStyle = "white";
+  ctx.lineWidth = 2;
+
+  for (let i=0; i<n; i++){
+    const g = axesGeom[i];
+    const v = values[i];
+    const t = v / MAX; // -1..+1
+    const r = (Math.abs(t) < 0.01) ? 0 : t * R;
+
+    const x = cx + g.ux * r;
+    const y = cy + g.uy * r;
+
+    ctx.beginPath();
+    ctx.arc(x, y, 6, 0, Math.PI*2);
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // centrum
+  ctx.save();
+  ctx.fillStyle = "rgba(0,0,0,0.9)";
+  ctx.beginPath();
+  ctx.arc(cx, cy, 5, 0, Math.PI*2);
+  ctx.fill();
+  ctx.restore();
+}
+
+// Buttons
+document.getElementById("btnReset").addEventListener("click", () => {
+  values = values.map(() => 0);
+  buildControls(); draw(); renderSummary(); updateURL();
+});
+document.getElementById("btnRandom").addEventListener("click", () => {
+  values = values.map(() => Math.floor(Math.random()*(MAX-MIN+1))+MIN);
+  buildControls(); draw(); renderSummary(); updateURL();
+});
+document.getElementById("btnCopyLink").addEventListener("click", async () => {
+  updateURL();
+  const url = location.href;
+  try { await navigator.clipboard.writeText(url); alert("Link gekopieerd."); }
+  catch { prompt("Kopieer deze link:", url); }
+});
+document.getElementById("btnDownload").addEventListener("click", () => {
+  const link = document.createElement("a");
+  link.download = "privilege-wiel.png";
+  link.href = canvas.toDataURL("image/png");
+  link.click();
+});
+
+// init
+parseFromURL();
+buildControls();
+draw();
+renderSummary();
+updateURL();
+window.addEventListener("resize", draw);
+</script>
+</body>
+</html>
