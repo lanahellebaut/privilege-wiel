@@ -40,16 +40,27 @@
     @media (max-width: 980px){ canvas { height: 600px; } }
 
     .summary { border-top:1px solid #eee; padding-top:10px; font-size:13px; color:var(--muted); line-height:1.45; }
+  /* In smalle iframes: eerst het wiel */
+  @media (max-width: 980px){
+    .wrap { display: flex; flex-direction: column; }
+    .vizPanel { order: 1; }
+    .controlsPanel { order: 2; }
+  }
+
+  /* In brede layout: wiel blijft zichtbaar tijdens scrollen */
+  @media (min-width: 981px){
+    .canvaswrap { position: sticky; top: 12px; }
+  }
   </style>
 </head>
 <body>
 <header>
   <h1>Privilege-wiel (interactief)</h1>
-  <p>Beweeg de sliders (links) om jezelf op de assen te positioneren. Gebruik dit als gespreksstarter, niet als “score”.</p>
+  <p>Beweeg de sliders om jezelf op de assen te positioneren. Gebruik dit als gespreksstarter, niet als “score”.</p>
 </header>
 
 <div class="wrap">
-  <section class="panel">
+  <section class="panel controlsPanel">
     <h2>Assen (onder ↔ boven)</h2>
     <div id="controls" class="controls"></div>
 
@@ -63,9 +74,8 @@
     <div class="summary" id="summary"></div>
   </section>
 
-  <section>
-    <div class="canvaswrap">
-      <div class="canvasbar">
+  <section class="vizPanel">
+      <div class="canvaswrap">
         <div>
           <span class="pill"><strong>Boven</strong> = privilege</span>
           <span class="pill"><strong>Onder</strong> = geen privilege</span>
@@ -175,7 +185,6 @@ function buildControls(){
       values[i] = parseInt(input.value, 10);
       renderVal();
       draw();
-      renderSummary();
       updateURL();
     });
 
@@ -184,22 +193,7 @@ function buildControls(){
     controlsEl.appendChild(box);
   });
 }
-
-function renderSummary(){
-  const scored = values.map((v,i)=>({v,i,abs:Math.abs(v)})).sort((a,b)=>b.abs-a.abs);
-  const top = scored.filter(x=>x.abs>=3).slice(0,6);
-  if (top.length === 0){
-    summaryEl.innerHTML = `Tip: uitschieters (bv. ±3 of meer) zijn vaak goede gespreksstarters.`;
-    return;
-  }
-  summaryEl.innerHTML =
-    `Meest uitgesproken posities (voor gesprek):<br/>` +
-    top.map(({v,i}) => {
-      const a = AXES[i];
-      const side = v < 0 ? a.bottom : a.top;
-      return `<span class="pill"><strong>${v}</strong> · ${side}</span>`;
-    }).join("");
-}
+function renderSummary(){return;}
 
 function resizeCanvasToDisplaySize(){
   const dpr = window.devicePixelRatio || 1;
@@ -441,11 +435,11 @@ for (let i=0; i<n; i++){
 // Buttons
 document.getElementById("btnReset").addEventListener("click", () => {
   values = values.map(() => 0);
-  buildControls(); draw(); renderSummary(); updateURL();
+  buildControls(); draw(); updateURL();
 });
 document.getElementById("btnRandom").addEventListener("click", () => {
   values = values.map(() => Math.floor(Math.random()*(MAX-MIN+1))+MIN);
-  buildControls(); draw(); renderSummary(); updateURL();
+  buildControls(); draw(); updateURL();
 });
 document.getElementById("btnCopyLink").addEventListener("click", async () => {
   updateURL();
@@ -464,7 +458,6 @@ document.getElementById("btnDownload").addEventListener("click", () => {
 parseFromURL();
 buildControls();
 draw();
-renderSummary();
 updateURL();
 window.addEventListener("resize", draw);
 </script>
